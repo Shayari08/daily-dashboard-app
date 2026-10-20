@@ -1,0 +1,4 @@
+{
+  "ignore": [".pgdata/*", "logs/*"],
+  "signal": "SIGINT"
+}

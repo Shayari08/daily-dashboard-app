@@ -12,6 +12,7 @@ const logger = require('./config/logger');
 const { metricsMiddleware, metricsHandler } = require('./middleware/metrics');
 const pool = require('./config/db');
 const startLocalDatabase = require('./config/localDb');
+const { startDailyTaskScheduler } = require('./services/dailyTaskScheduler');
 
 const PgSession = connectPgSimple(session);
 
@@ -178,6 +179,7 @@ startLocalDatabase()
       logger.info(`Server running on port ${PORT}`);
       logger.info(`Environment: ${process.env.NODE_ENV || 'development'}`);
       logger.info(`Metrics available at http://localhost:${PORT}/metrics`);
+      startDailyTaskScheduler();
     });
   })
   .catch((err) => {

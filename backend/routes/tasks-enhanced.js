@@ -305,8 +305,10 @@ router.post('/:id/ai-breakdown', isAuthenticated, async (req, res) => {
   }
 });
 
-// Generate and save AI tasks
-router.post('/generate-and-save', isAuthenticated, async (req, res) => {
+// Core logic shared by the manual "Generate Tasks for Me" button (route below)
+// and the opt-in scheduled auto-generation (services/dailyTaskScheduler.js) —
+// one implementation, two triggers.
+async function generateAndSaveTasksForUser(userId) {
   const client = await pool.connect();
 
   try {
@@ -315,7 +317,7 @@ router.post('/generate-and-save', isAuthenticated, async (req, res) => {
     // Fetch user's onboarding data
     const userResult = await client.query(
       'SELECT onboarding_data FROM users WHERE id = $1',
-      [req.user.id]
+      [userId]
     );
 
     const onboardingData = userResult.rows[0]?.onboarding_data || {};
@@ -324,7 +326,7 @@ router.post('/generate-and-save', isAuthenticated, async (req, res) => {
     const goalsResult = await client.query(
       `SELECT title, frequency, times_per_week FROM recurring_goals
        WHERE user_id = $1 AND is_active = true`,
-      [req.user.id]
+      [userId]
     );
 
     // Fetch recently completed tasks (last 14 days) with category for progress analysis
@@ -334,7 +336,7 @@ router.post('/generate-and-save', isAuthenticated, async (req, res) => {
          AND completed_at >= NOW() - INTERVAL '14 days'
        ORDER BY completed_at DESC
        LIMIT 40`,
-      [req.user.id]
+      [userId]
     );
 
     // Progress per category over last 30 days
@@ -345,14 +347,14 @@ router.post('/generate-and-save', isAuthenticated, async (req, res) => {
          AND completed_at >= NOW() - INTERVAL '30 days'
        GROUP BY category
        ORDER BY completed_count DESC`,
-      [req.user.id]
+      [userId]
     );
 
     // Fetch current pending tasks
     const pendingResult = await client.query(
       `SELECT title, category FROM tasks
        WHERE user_id = $1 AND status = 'pending' AND deleted_at IS NULL AND archived_at IS NULL`,
-      [req.user.id]
+      [userId]
     );
 
     // Extract specific metrics from onboarding data
@@ -464,7 +466,7 @@ router.post('/generate-and-save', isAuthenticated, async (req, res) => {
          ) VALUES ($1, $2, $3, $4, $5, $6, 'pending', 'ai', NOW())
          RETURNING *`,
         [
-          req.user.id,
+          userId,
           task.title,
           task.description || null,
           task.category || 'General',
@@ -477,17 +479,23 @@ router.post('/generate-and-save', isAuthenticated, async (req, res) => {
 
     await client.query('COMMIT');
 
-    res.json({
-      success: true,
-      count: insertedTasks.length,
-      tasks: insertedTasks
-    });
+    return { count: insertedTasks.length, tasks: insertedTasks };
   } catch (error) {
     await client.query('ROLLBACK');
-    console.error('Task generation error:', error);
-    res.status(500).json({ error: 'Failed to generate and save tasks' });
+    throw error;
   } finally {
     client.release();
+  }
+}
+
+// Generate and save AI tasks
+router.post('/generate-and-save', isAuthenticated, async (req, res) => {
+  try {
+    const { count, tasks } = await generateAndSaveTasksForUser(req.user.id);
+    res.json({ success: true, count, tasks });
+  } catch (error) {
+    console.error('Task generation error:', error);
+    res.status(500).json({ error: 'Failed to generate and save tasks' });
   }
 });
 
@@ -552,3 +560,4 @@ router.post('/reset-daily', isAuthenticated, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.generateAndSaveTasksForUser = generateAndSaveTasksForUser;

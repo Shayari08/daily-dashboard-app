@@ -576,23 +576,57 @@ router.post('/message', isAuthenticated, async (req, res) => {
       habits: context.activeHabits.length
     });
 
-    // Check for commands first
-    const commandResult = await parseAndExecuteCommand(message, req.user.id, context);
+    // If the previous assistant turn proposed a destructive action (delete a
+    // task / remove a goal) and is waiting on a yes/no, check that first —
+    // before the regex commands or the AI get a turn at all.
+    const lastAssistantResult = await pool.query(
+      `SELECT context FROM chat_messages
+       WHERE user_id = $1 AND role = 'assistant'
+       ORDER BY created_at DESC LIMIT 1`,
+      [req.user.id]
+    );
+    const pendingAction = lastAssistantResult.rows[0]?.context?.pendingAction;
 
     let aiResponse;
-    if (commandResult.executed) {
-      aiResponse = commandResult.response;
-      console.log('⚡ Command executed:', aiResponse);
-    } else {
-      aiResponse = await generateAIResponse(message, context, req.user.id);
-      console.log('🤖 AI Response:', aiResponse.substring(0, 100) + '...');
+    let nextPendingAction = null;
+
+    if (pendingAction) {
+      const lower = message.toLowerCase().trim();
+      if (/^(yes|y|yep|yeah|confirm|do it|sure|go ahead)\b/.test(lower)) {
+        const result = await executeTool(pendingAction.type, pendingAction.args, req.user.id, context);
+        aiResponse = result.success ? `✓ ${result.message}` : `✗ ${result.message}`;
+        console.log('✓ Confirmed pending action:', pendingAction.type, pendingAction.args);
+      } else if (/^(no|n|nope|cancel|nevermind|never mind|stop)\b/.test(lower)) {
+        aiResponse = "Okay, cancelled — nothing was changed.";
+        console.log('✗ Cancelled pending action:', pendingAction.type, pendingAction.args);
+      }
+      // Neither yes nor no matched — don't guess. Fall through and treat
+      // this as a brand new, unrelated message.
     }
 
-    // Save AI message
+    if (aiResponse === undefined) {
+      // Check for exact-phrasing commands first (zero AI cost/latency)
+      const commandResult = await parseAndExecuteCommand(message, req.user.id, context);
+
+      if (commandResult.executed) {
+        aiResponse = commandResult.response;
+        console.log('⚡ Command executed:', aiResponse);
+      } else {
+        const toolResult = await generateAIResponseWithTools(message, context, req.user.id);
+        aiResponse = toolResult.text;
+        nextPendingAction = toolResult.pendingAction;
+        console.log('🤖 AI Response:', aiResponse.substring(0, 100) + '...');
+      }
+    }
+
+    // Save AI message — carry the pending-confirmation marker forward if the
+    // AI just proposed a destructive action, so the check above catches it
+    // next turn.
+    const storedContext = nextPendingAction ? { ...context, pendingAction: nextPendingAction } : context;
     await pool.query(
       `INSERT INTO chat_messages (user_id, role, content, context)
        VALUES ($1, $2, $3, $4)`,
-      [req.user.id, 'assistant', aiResponse, JSON.stringify(context)]
+      [req.user.id, 'assistant', aiResponse, JSON.stringify(storedContext)]
     );
 
     res.json({
@@ -892,6 +926,10 @@ How to show up:
     }
   }
 
+  return generateFallbackCompanionReply(userMessage, pendingTasks, completedTasks);
+}
+
+function generateFallbackCompanionReply(userMessage, pendingTasks, completedTasks) {
   // Method 3: Smart contextual fallback with randomized empathetic variety
   const lowerMsg = userMessage.toLowerCase().trim();
   const pending = pendingTasks.length;
@@ -939,4 +977,472 @@ How to show up:
   return generalReplies[Math.floor(Math.random() * generalReplies.length)];
 }
 
+// ================================================
+// TOOL-CALLING COMPANION — lets the AI itself decide, from natural phrasing,
+// whether a message needs an action (add/complete/delete a task, add/remove
+// a goal, check progress, generate today's tasks) instead of requiring the
+// exact regex command syntax above. Falls back to the plain-chat
+// generateAIResponse() above (untouched) on ANY failure — missing key,
+// network error, a response shape this doesn't expect — so a bug here
+// degrades to "just chats" rather than breaking the whole assistant.
+//
+// Destructive tools (delete_task, remove_goal) are never executed directly
+// from a model call: generateAIResponseWithTools returns a pendingAction
+// instead, which the route handler stores on the assistant's chat_messages
+// row and only actually runs if the user's next message confirms it.
+// ================================================
+
+const toolDeclarations = [
+  {
+    name: 'add_task',
+    description: 'Add a new one-off task for the user.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { title: { type: 'STRING', description: 'Short, specific task title' } },
+      required: ['title']
+    }
+  },
+  {
+    name: 'complete_task',
+    description: 'Mark an existing pending task as completed, matched by (partial) title.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { title: { type: 'STRING', description: 'Title or partial title of the task' } },
+      required: ['title']
+    }
+  },
+  {
+    name: 'delete_task',
+    description: 'Permanently delete a task, matched by (partial) title. The user must explicitly confirm before this actually happens.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { title: { type: 'STRING', description: 'Title or partial title of the task' } },
+      required: ['title']
+    }
+  },
+  {
+    name: 'add_goal',
+    description: 'Create a new recurring goal/habit for the user.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        frequency: { type: 'STRING', description: 'Either "daily" or "x_per_week"' },
+        timesPerWeek: { type: 'NUMBER', description: 'How many times per week; only used when frequency is x_per_week' }
+      },
+      required: ['title', 'frequency']
+    }
+  },
+  {
+    name: 'remove_goal',
+    description: 'Remove an existing recurring goal/habit, matched by (partial) title. The user must explicitly confirm before this actually happens.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { title: { type: 'STRING' } },
+      required: ['title']
+    }
+  },
+  {
+    name: 'list_tasks',
+    description: "List the user's current pending tasks.",
+    parameters: { type: 'OBJECT', properties: {} }
+  },
+  {
+    name: 'list_goals',
+    description: "List the user's active recurring goals/habits.",
+    parameters: { type: 'OBJECT', properties: {} }
+  },
+  {
+    name: 'get_progress',
+    description: "Get a summary of today's completed vs pending task counts.",
+    parameters: { type: 'OBJECT', properties: {} }
+  },
+  {
+    name: 'generate_todays_tasks',
+    description: 'Auto-generate new tasks for today from the recurring goals that need one.',
+    parameters: { type: 'OBJECT', properties: {} }
+  },
+  {
+    name: 'update_task',
+    description: 'Edit an existing task matched by (partial) title — rename it, change its description, or change its priority.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING', description: 'Title or partial title of the task to find' },
+        newTitle: { type: 'STRING', description: 'New title, only if renaming it' },
+        description: { type: 'STRING', description: 'New description, only if changing it' },
+        priority: { type: 'STRING', description: 'New priority: "high", "medium", or "low"' }
+      },
+      required: ['title']
+    }
+  },
+  {
+    name: 'log_habit',
+    description: "Log today's completion for an existing recurring habit/goal, matched by (partial) title. Increases its streak. Different from complete_task — use this for a recurring habit, not a one-off task.",
+    parameters: {
+      type: 'OBJECT',
+      properties: { title: { type: 'STRING', description: 'Title or partial title of the habit/recurring goal' } },
+      required: ['title']
+    }
+  },
+  {
+    name: 'breakdown_task',
+    description: 'Split an existing task into smaller, concrete subtasks using AI, matched by (partial) title.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { title: { type: 'STRING', description: 'Title or partial title of the task to break down' } },
+      required: ['title']
+    }
+  },
+  {
+    name: 'update_focus_areas',
+    description: "Add or remove one of the user's focus areas, which changes what future daily task generation prioritizes. Valid areas: health, career, productivity, relationships, creativity, finance, mindfulness.",
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', description: '"add" or "remove"' },
+        area: { type: 'STRING', description: 'One of: health, career, productivity, relationships, creativity, finance, mindfulness' }
+      },
+      required: ['action', 'area']
+    }
+  }
+];
+
+const DESTRUCTIVE_TOOLS = new Set(['delete_task', 'remove_goal']);
+
+async function executeTool(name, args, userId, context = {}) {
+  args = args || {};
+  switch (name) {
+    case 'add_task': {
+      const result = await pool.query(
+        `INSERT INTO tasks (user_id, title, status, created_at)
+         VALUES ($1, $2, 'pending', NOW()) RETURNING title`,
+        [userId, args.title]
+      );
+      return { success: true, message: `Added task: "${result.rows[0].title}"` };
+    }
+    case 'complete_task': {
+      const result = await pool.query(
+        `UPDATE tasks SET status = 'completed', completed_at = NOW()
+         WHERE user_id = $1 AND title ILIKE $2 AND status = 'pending' AND deleted_at IS NULL
+         RETURNING title`,
+        [userId, `%${args.title}%`]
+      );
+      if (result.rowCount === 0) return { success: false, message: `No pending task found matching "${args.title}"` };
+      return { success: true, message: `Marked "${result.rows[0].title}" as complete` };
+    }
+    case 'delete_task': {
+      const result = await pool.query(
+        `DELETE FROM tasks WHERE user_id = $1 AND title ILIKE $2 AND deleted_at IS NULL RETURNING title`,
+        [userId, `%${args.title}%`]
+      );
+      if (result.rowCount === 0) return { success: false, message: `No task found matching "${args.title}"` };
+      return { success: true, message: `Deleted ${result.rowCount} task(s) matching "${args.title}"` };
+    }
+    case 'add_goal': {
+      const frequency = args.frequency === 'daily' ? 'daily' : 'x_per_week';
+      const timesPerWeek = frequency === 'daily' ? 7 : (parseInt(args.timesPerWeek, 10) || 1);
+      const result = await pool.query(
+        `INSERT INTO recurring_goals (user_id, title, frequency, times_per_week, week_start_date)
+         VALUES ($1, $2, $3, $4, CURRENT_DATE) RETURNING title`,
+        [userId, args.title, frequency, timesPerWeek]
+      );
+      return { success: true, message: `Added recurring goal: "${result.rows[0].title}"` };
+    }
+    case 'remove_goal': {
+      const result = await pool.query(
+        `DELETE FROM recurring_goals WHERE user_id = $1 AND title ILIKE $2 RETURNING title`,
+        [userId, `%${args.title}%`]
+      );
+      if (result.rowCount === 0) return { success: false, message: `No goal found matching "${args.title}"` };
+      return { success: true, message: `Removed goal: "${result.rows[0].title}"` };
+    }
+    case 'list_tasks': {
+      const result = await pool.query(
+        `SELECT title, estimated_duration, priority FROM tasks
+         WHERE user_id = $1 AND status = 'pending' AND deleted_at IS NULL AND archived_at IS NULL
+         ORDER BY priority_score DESC NULLS LAST, created_at ASC`,
+        [userId]
+      );
+      return { success: true, message: `${result.rows.length} pending task(s)`, tasks: result.rows };
+    }
+    case 'list_goals': {
+      const result = await pool.query(
+        `SELECT title, frequency, times_per_week FROM recurring_goals WHERE user_id = $1 AND is_active = true`,
+        [userId]
+      );
+      return { success: true, message: `${result.rows.length} active goal(s)`, goals: result.rows };
+    }
+    case 'get_progress': {
+      const result = await pool.query(
+        `SELECT
+           COUNT(*) FILTER (WHERE status = 'completed' AND (completed_at >= CURRENT_DATE OR updated_at >= CURRENT_DATE)) AS completed_today,
+           COUNT(*) FILTER (WHERE status = 'pending' AND deleted_at IS NULL AND archived_at IS NULL) AS pending_today
+         FROM tasks WHERE user_id = $1`,
+        [userId]
+      );
+      return {
+        success: true,
+        completedToday: parseInt(result.rows[0].completed_today, 10),
+        pendingToday: parseInt(result.rows[0].pending_today, 10)
+      };
+    }
+    case 'generate_todays_tasks': {
+      const { generateAndSaveTasksForUser } = require('./tasks-enhanced');
+      const result = await generateAndSaveTasksForUser(userId);
+      return { success: true, message: `Generated ${result.count} task(s) for today`, tasks: result.tasks.map(t => t.title) };
+    }
+    case 'update_task': {
+      const allowedUpdates = {};
+      if (args.newTitle) allowedUpdates.title = args.newTitle;
+      if (args.description) allowedUpdates.description = args.description;
+      if (args.priority) allowedUpdates.priority = args.priority;
+
+      if (Object.keys(allowedUpdates).length === 0) {
+        return { success: false, message: 'No changes specified — provide newTitle, description, or priority' };
+      }
+
+      const setClause = [];
+      const values = [];
+      let i = 1;
+      for (const [field, value] of Object.entries(allowedUpdates)) {
+        setClause.push(`${field} = $${i}`);
+        values.push(value);
+        i++;
+      }
+      values.push(`%${args.title}%`, userId);
+
+      const result = await pool.query(
+        `UPDATE tasks SET ${setClause.join(', ')}, updated_at = CURRENT_TIMESTAMP
+         WHERE title ILIKE $${i} AND user_id = $${i + 1} AND deleted_at IS NULL
+         RETURNING title`,
+        values
+      );
+      if (result.rowCount === 0) return { success: false, message: `No task found matching "${args.title}"` };
+      return { success: true, message: `Updated "${result.rows[0].title}"` };
+    }
+    case 'log_habit': {
+      const todayDate = new Date().toISOString().split('T')[0];
+
+      const goalResult = await pool.query(
+        `SELECT id, title, last_completed_date FROM recurring_goals
+         WHERE user_id = $1 AND is_active = true AND title ILIKE $2
+         LIMIT 1`,
+        [userId, `%${args.title}%`]
+      );
+      if (goalResult.rows.length === 0) return { success: false, message: `No habit/goal found matching "${args.title}"` };
+      const goal = goalResult.rows[0];
+
+      const lastCompleted = goal.last_completed_date
+        ? new Date(goal.last_completed_date).toISOString().split('T')[0]
+        : null;
+      if (lastCompleted === todayDate) {
+        return { success: false, message: `"${goal.title}" is already logged as done today` };
+      }
+
+      await pool.query(
+        `UPDATE recurring_goals
+         SET times_completed_this_week = 0, week_start_date = CURRENT_DATE
+         WHERE user_id = $1 AND week_start_date < DATE_TRUNC('week', CURRENT_DATE)`,
+        [userId]
+      );
+      await pool.query(
+        `INSERT INTO goal_completion_logs (goal_id, user_id, date, completed)
+         VALUES ($1, $2, CURRENT_DATE, true)
+         ON CONFLICT (goal_id, date) DO NOTHING`,
+        [goal.id, userId]
+      );
+      await pool.query(
+        `UPDATE recurring_goals
+         SET times_completed_this_week = times_completed_this_week + 1,
+             last_completed_date = CURRENT_DATE,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1 AND user_id = $2`,
+        [goal.id, userId]
+      );
+      return { success: true, message: `Logged "${goal.title}" as done for today` };
+    }
+    case 'breakdown_task': {
+      const taskResult = await pool.query(
+        `SELECT * FROM tasks WHERE user_id = $1 AND title ILIKE $2 AND deleted_at IS NULL LIMIT 1`,
+        [userId, `%${args.title}%`]
+      );
+      if (taskResult.rows.length === 0) return { success: false, message: `No task found matching "${args.title}"` };
+      const task = taskResult.rows[0];
+
+      const breakdownResult = await llmService.breakdownTask(task, context);
+      if (!breakdownResult.success) return { success: false, message: `Failed to generate subtasks: ${breakdownResult.error}` };
+
+      let insertedCount = 0;
+      for (const subtask of breakdownResult.subtasks) {
+        await pool.query(
+          `INSERT INTO tasks (user_id, title, description, parent_task_id, status, estimated_duration, created_at)
+           VALUES ($1, $2, $3, $4, 'pending', $5, NOW())`,
+          [userId, subtask.title, subtask.description || null, task.id, subtask.estimated_duration || null]
+        );
+        insertedCount++;
+      }
+      return { success: true, message: `Created ${insertedCount} subtasks for "${task.title}"` };
+    }
+    case 'update_focus_areas': {
+      const VALID_AREAS = ['health', 'career', 'productivity', 'relationships', 'creativity', 'finance', 'mindfulness'];
+      const normalizeArea = (raw) => {
+        const s = (raw || '').toLowerCase();
+        if (s.includes('health') || s.includes('fitness')) return 'health';
+        if (s.includes('career') || s.includes('learning')) return 'career';
+        if (s.includes('product')) return 'productivity';
+        if (s.includes('relation')) return 'relationships';
+        if (s.includes('creativ')) return 'creativity';
+        if (s.includes('financ')) return 'finance';
+        if (s.includes('mindful')) return 'mindfulness';
+        return null;
+      };
+      const normalizedArea = normalizeArea(args.area);
+      if (!normalizedArea) return { success: false, message: `"${args.area}" isn't one of the recognized focus areas (${VALID_AREAS.join(', ')})` };
+
+      const userResult = await pool.query('SELECT onboarding_data FROM users WHERE id = $1', [userId]);
+      const onboardingData = userResult.rows[0]?.onboarding_data || {};
+      const currentAreas = Array.isArray(onboardingData.focusAreas) ? onboardingData.focusAreas : [];
+
+      let newAreas;
+      if (args.action === 'remove') {
+        if (!currentAreas.includes(normalizedArea)) return { success: false, message: `"${normalizedArea}" wasn't one of your focus areas` };
+        newAreas = currentAreas.filter(a => a !== normalizedArea);
+      } else {
+        if (currentAreas.includes(normalizedArea)) return { success: false, message: `"${normalizedArea}" is already one of your focus areas` };
+        newAreas = [...currentAreas, normalizedArea];
+      }
+
+      const updatedData = { ...onboardingData, focusAreas: newAreas };
+      await pool.query('UPDATE users SET onboarding_data = $1 WHERE id = $2', [JSON.stringify(updatedData), userId]);
+
+      return {
+        success: true,
+        message: args.action === 'remove'
+          ? `Removed "${normalizedArea}" from your focus areas`
+          : `Added "${normalizedArea}" to your focus areas`
+      };
+    }
+    default:
+      return { success: false, message: `Unknown tool: ${name}` };
+  }
+}
+
+async function generateAIResponseWithTools(userMessage, context, userId) {
+  const rawGeminiApiKey = process.env.GEMINI_API_KEY;
+  const geminiApiKey = rawGeminiApiKey ? rawGeminiApiKey.trim().replace(/^["']|["']$/g, '') : null;
+
+  if (!geminiApiKey) {
+    // No tool-calling without Gemini — identical to the pre-existing behavior.
+    const text = await generateAIResponse(userMessage, context, userId);
+    return { text, pendingAction: null };
+  }
+
+  try {
+    const rawConfiguredGemini = (process.env.GEMINI_MODEL || 'gemini-3.5-flash').trim().replace(/^["']|["']$/g, '').replace(/^models\//, '');
+    const configuredGeminiModel = (rawConfiguredGemini === 'gemini-2.5-flash' || rawConfiguredGemini === 'gemini-1.5-flash') ? 'gemini-3.5-flash' : rawConfiguredGemini;
+
+    const pendingTasks = context.recentTasks.filter(t => t.status === 'pending');
+    const completedTasks = context.recentTasks.filter(t => t.status === 'completed');
+    const taskSummary = pendingTasks.length > 0 ? pendingTasks.slice(0, 5).map(t => `"${t.title}"`).join(', ') : 'none right now';
+    const completedSummary = completedTasks.length > 0 ? completedTasks.slice(0, 3).map(t => `"${t.title}"`).join(', ') : 'none yet today';
+    const habitSummary = context.activeHabits.length > 0 ? context.activeHabits.slice(0, 3).map(h => `"${h.name}"`).join(', ') : 'none set up yet';
+
+    const systemPrompt = `You are a warm, caring companion sitting with the user while they work, who can also take real actions on their task list and goals when asked.
+
+What you know about them right now:
+- Pending tasks (${pendingTasks.length}): ${taskSummary}
+- Recently completed (${completedTasks.length}): ${completedSummary}
+- Active habits (${context.activeHabits.length}): ${habitSummary}
+
+How to show up:
+- Lead with warmth and humanity first — check in on how they're feeling, not just what they're doing
+- Keep responses short and natural (2-4 sentences) — like a real conversation, not a report
+- Only call a tool when they're clearly asking for that action (add/complete/delete a task, add/remove a goal, see their list, check progress, generate today's tasks) — don't call tools for general chat
+- Never lecture, never unsolicited advice unless asked
+- Sound like a real person, not a bot`;
+
+    const historyResult = await pool.query(
+      `SELECT role, content FROM chat_messages
+       WHERE user_id = $1
+       ORDER BY created_at DESC
+       OFFSET 1
+       LIMIT 8`,
+      [userId]
+    );
+    const previousHistory = historyResult.rows.reverse();
+    const contents = [];
+    for (const msg of previousHistory) {
+      const role = msg.role === 'assistant' ? 'model' : 'user';
+      const text = (msg.content || '').trim();
+      if (!text) continue;
+      if (contents.length > 0 && contents[contents.length - 1].role === role) {
+        contents[contents.length - 1].parts[0].text += `\n${text}`;
+      } else {
+        contents.push({ role, parts: [{ text }] });
+      }
+    }
+    while (contents.length > 0 && contents[0].role !== 'user') contents.shift();
+    contents.push({ role: 'user', parts: [{ text: userMessage }] });
+
+    const targetModel = cachedWorkingGeminiModel || configuredGeminiModel;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${geminiApiKey}`;
+    const requestBase = {
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      tools: [{ functionDeclarations: toolDeclarations }]
+    };
+
+    const firstResponse = await axios.post(url, {
+      ...requestBase,
+      contents,
+      generationConfig: { temperature: 0.7, maxOutputTokens: 600 }
+    }, { headers: { 'Content-Type': 'application/json' }, timeout: 12000 });
+
+    const candidate = firstResponse.data?.candidates?.[0];
+    const parts = candidate?.content?.parts || [];
+    const functionCallPart = parts.find(p => p.functionCall);
+
+    if (!functionCallPart) {
+      const generated = parts.map(p => p.text).filter(Boolean).join('').trim();
+      if (generated) return { text: generated, pendingAction: null };
+      const text = await generateAIResponse(userMessage, context, userId);
+      return { text, pendingAction: null };
+    }
+
+    const { name, args } = functionCallPart.functionCall;
+    console.log(`🔧 Gemini requested tool: ${name}`, args);
+
+    if (DESTRUCTIVE_TOOLS.has(name)) {
+      const label = name === 'delete_task' ? `delete the task "${args.title}"` : `remove the goal "${args.title}"`;
+      return {
+        text: `Just to confirm — you want me to ${label}? This can't be undone. Reply "yes" to confirm, or "no" to cancel.`,
+        pendingAction: { type: name, args }
+      };
+    }
+
+    const toolResult = await executeTool(name, args, userId, context);
+
+    const secondResponse = await axios.post(url, {
+      ...requestBase,
+      contents: [
+        ...contents,
+        { role: 'model', parts: [{ functionCall: { name, args } }] },
+        { role: 'function', parts: [{ functionResponse: { name, response: toolResult } }] }
+      ],
+      generationConfig: { temperature: 0.7, maxOutputTokens: 300 }
+    }, { headers: { 'Content-Type': 'application/json' }, timeout: 12000 });
+
+    const secondParts = secondResponse.data?.candidates?.[0]?.content?.parts || [];
+    const finalText = secondParts.map(p => p.text).filter(Boolean).join('').trim();
+
+    return { text: finalText || toolResult.message || 'Done!', pendingAction: null };
+  } catch (err) {
+    console.warn('Tool-calling attempt failed, falling back to plain chat:', err.message);
+    if (err.response?.data) console.warn('Gemini response data:', JSON.stringify(err.response.data));
+    const text = await generateAIResponse(userMessage, context, userId);
+    return { text, pendingAction: null };
+  }
+}
+
 module.exports = router;
+module.exports.executeTool = executeTool;

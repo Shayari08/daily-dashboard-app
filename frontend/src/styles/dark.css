@@ -1,0 +1,383 @@
+/* ================================================
+   NIGHT MODE
+   Active when <html data-theme="dark">. Remaps the warm palette from
+   Dashboard.css and overrides colors hard-coded in component styles.
+   ================================================ */
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Remapped warm palette (names kept from Dashboard.css) */
+  --cream: #1A1714;        /* page background */
+  --white: #24201C;        /* cards / panels */
+  --charcoal: #ECE6DE;     /* main text */
+  --light-gray: #3A342E;   /* borders */
+  --medium-gray: #A59D93;  /* secondary text */
+  --forest: #8FB38A;
+  --sage: #8FB38A;
+
+  /* Raised surface inside cards (inputs, list rows) */
+  --surface-raised: #2D2823;
+
+  --shadow-soft: 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-medium: 0 4px 16px rgba(0, 0, 0, 0.4);
+  --shadow-strong: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+[data-theme="dark"] body {
+  background: var(--cream);
+  color: var(--charcoal);
+}
+
+/* ---------- Header & navigation ---------- */
+
+[data-theme="dark"] .btn-icon:hover {
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .nav-btn.active,
+[data-theme="dark"] .btn-undo:hover,
+[data-theme="dark"] .date-btn.active,
+[data-theme="dark"] .date-btn.active .date-day,
+[data-theme="dark"] .date-btn.active .date-number,
+[data-theme="dark"] .date-btn.active .date-count {
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .nav-btn .badge,
+[data-theme="dark"] .bottom-nav-btn .bnav-badge {
+  color: #2D2D2D;
+}
+
+[data-theme="dark"] .nav-btn.active .badge {
+  background: #FFFFFF;
+}
+
+[data-theme="dark"] .bottom-nav {
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.4);
+}
+
+/* ---------- Tasks view ---------- */
+
+[data-theme="dark"] .add-task-form:focus-within {
+  background: var(--surface-raised);
+}
+
+[data-theme="dark"] .completed-task:hover {
+  background: var(--surface-raised);
+}
+
+[data-theme="dark"] .btn-undo {
+  background: var(--surface-raised);
+}
+
+[data-theme="dark"] .task-card-cute {
+  background: var(--white);
+  border-color: var(--light-gray);
+}
+
+[data-theme="dark"] .task-card-cute:hover {
+  border-color: #D97757;
+}
+
+[data-theme="dark"] .task-checkbox-cute {
+  background: var(--surface-raised);
+}
+
+[data-theme="dark"] .task-checkbox-cute.checked {
+  background: linear-gradient(135deg, #D97757 0%, #E8B86D 100%);
+}
+
+[data-theme="dark"] .task-title-cute,
+[data-theme="dark"] .subtask-title {
+  color: var(--charcoal);
+}
+
+[data-theme="dark"] .task-title-cute.completed,
+[data-theme="dark"] .subtask-item.completed .subtask-title {
+  color: var(--medium-gray);
+}
+
+[data-theme="dark"] .task-description-cute,
+[data-theme="dark"] .subtasks-placeholder-cute {
+  color: var(--medium-gray);
+}
+
+[data-theme="dark"] .task-subtasks-toggle-cute,
+[data-theme="dark"] .btn-breakdown-cute {
+  color: var(--sage);
+}
+
+[data-theme="dark"] .task-subtasks-cute {
+  border-top-color: var(--light-gray);
+}
+
+[data-theme="dark"] .subtask-item {
+  background: var(--surface-raised);
+  border-color: var(--light-gray);
+}
+
+[data-theme="dark"] .subtask-item:hover {
+  background: #352F29;
+}
+
+/* ---------- Recurring goals (on Tasks view) ---------- */
+
+[data-theme="dark"] .recurring-goals-container {
+  background: var(--white);
+  border-color: var(--light-gray);
+}
+
+[data-theme="dark"] .recurring-goals-header h3,
+[data-theme="dark"] .goal-title {
+  color: var(--charcoal);
+}
+
+[data-theme="dark"] .recurring-goal-card,
+[data-theme="dark"] .add-goal-form {
+  background: var(--surface-raised);
+}
+
+[data-theme="dark"] .recurring-goal-card.due-today {
+  background: linear-gradient(135deg, rgba(217, 119, 87, 0.16) 0%, rgba(232, 184, 109, 0.12) 100%);
+}
+
+[data-theme="dark"] .add-goal-form input,
+[data-theme="dark"] .add-goal-form select,
+[data-theme="dark"] .btn-cancel {
+  background: var(--white);
+  color: var(--charcoal);
+}
+
+[data-theme="dark"] .completed-badge {
+  color: var(--sage);
+}
+
+/* ---------- Habits view ---------- */
+
+[data-theme="dark"] .habit-tracker-beautiful {
+  background: var(--white);
+  box-shadow: var(--shadow-soft);
+}
+
+[data-theme="dark"] .habit-input-group-beautiful {
+  background: var(--cream);
+  border-color: var(--light-gray);
+}
+
+[data-theme="dark"] .habit-input-group-beautiful:focus-within {
+  background: var(--surface-raised);
+}
+
+[data-theme="dark"] .add-habit-input-beautiful,
+[data-theme="dark"] .habit-name-beautiful,
+[data-theme="dark"] .empty-state-habits-beautiful p {
+  color: var(--charcoal);
+}
+
+[data-theme="dark"] .frequency-btn-beautiful {
+  background: var(--surface-raised);
+  border-color: var(--light-gray);
+  color: var(--charcoal);
+}
+
+[data-theme="dark"] .frequency-btn-beautiful.active {
+  background: linear-gradient(135deg, #7A9B76 0%, #6B9462 100%);
+  border-color: #7A9B76;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .frequency-label-beautiful,
+[data-theme="dark"] .habit-frequency-beautiful,
+[data-theme="dark"] .add-icon-habit {
+  color: var(--sage);
+}
+
+[data-theme="dark"] .habit-card-beautiful {
+  background: var(--surface-raised);
+  border-color: var(--light-gray);
+}
+
+[data-theme="dark"] .habit-card-beautiful:hover {
+  border-color: #7A9B76;
+}
+
+[data-theme="dark"] .habit-total-beautiful {
+  border-top-color: var(--light-gray);
+}
+
+/* ---------- Insights view ---------- */
+
+[data-theme="dark"] .timeframe-selector button {
+  background: var(--surface-raised);
+  color: var(--charcoal);
+}
+
+[data-theme="dark"] .timeframe-selector button.active {
+  background: linear-gradient(135deg, #D97757 0%, #E8B86D 100%);
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .insight-card {
+  background: var(--surface-raised);
+  border-color: var(--light-gray);
+}
+
+[data-theme="dark"] .insight-header h3,
+[data-theme="dark"] .insight-detail strong,
+[data-theme="dark"] .insight-summary,
+[data-theme="dark"] .habit-name {
+  color: var(--charcoal);
+}
+
+[data-theme="dark"] .trend-up {
+  color: var(--sage);
+}
+
+/* ---------- Recommendations view ---------- */
+
+[data-theme="dark"] .btn-regenerate,
+[data-theme="dark"] .btn-regenerate-secondary {
+  background: var(--surface-raised);
+  color: var(--charcoal);
+}
+
+[data-theme="dark"] .recommendation-card {
+  background: var(--surface-raised);
+  border-color: var(--light-gray);
+}
+
+[data-theme="dark"] .recommendation-card.liked {
+  border-color: #7A9B76;
+  background: rgba(122, 155, 118, 0.08);
+}
+
+[data-theme="dark"] .recommendations-empty p,
+[data-theme="dark"] .rec-title,
+[data-theme="dark"] .rec-description {
+  color: var(--charcoal);
+}
+
+[data-theme="dark"] .rec-relevance,
+[data-theme="dark"] .btn-add-to-tasks,
+[data-theme="dark"] .btn-add-to-tasks.added {
+  color: var(--sage);
+}
+
+[data-theme="dark"] .btn-add-to-tasks {
+  background: transparent;
+}
+
+[data-theme="dark"] .rec-actions {
+  border-top-color: var(--light-gray);
+}
+
+/* ---------- Chat panel ---------- */
+
+[data-theme="dark"] .chatbot-panel-warm {
+  background: var(--white);
+  border-color: var(--light-gray);
+  box-shadow: var(--shadow-strong);
+}
+
+[data-theme="dark"] .chatbot-messages-warm {
+  background: var(--cream);
+}
+
+[data-theme="dark"] .chat-welcome-warm p {
+  color: var(--charcoal);
+}
+
+[data-theme="dark"] .message-warm.assistant .message-content-warm {
+  background: var(--surface-raised);
+  color: var(--charcoal);
+  border-color: var(--light-gray);
+}
+
+[data-theme="dark"] .chatbot-input-warm {
+  background: var(--white);
+  border-top-color: var(--light-gray);
+}
+
+[data-theme="dark"] .chat-input-field {
+  background: var(--surface-raised);
+  border-color: var(--light-gray);
+  color: var(--charcoal);
+}
+
+[data-theme="dark"] .chat-input-field:focus {
+  background: var(--surface-raised);
+  border-color: #D97757;
+}
+
+/* ---------- Modals ---------- */
+
+[data-theme="dark"] .modal-overlay,
+[data-theme="dark"] .daily-summary-overlay {
+  background: rgba(0, 0, 0, 0.7);
+}
+
+[data-theme="dark"] .modal-content,
+[data-theme="dark"] .daily-summary-modal {
+  background: var(--white);
+  border: 1px solid var(--light-gray);
+}
+
+[data-theme="dark"] .modal-header,
+[data-theme="dark"] .modal-footer {
+  border-color: var(--light-gray);
+}
+
+[data-theme="dark"] .modal-header h3,
+[data-theme="dark"] .summary-praise p {
+  color: var(--charcoal);
+}
+
+[data-theme="dark"] .modal-instruction {
+  color: var(--medium-gray);
+}
+
+[data-theme="dark"] .subtask-textarea {
+  background: var(--surface-raised);
+  border-color: var(--light-gray);
+  color: var(--charcoal);
+}
+
+[data-theme="dark"] .summary-tomorrow {
+  color: var(--sage);
+}
+
+/* App.css's neon .btn-primary otherwise wins over the warm one */
+[data-theme="dark"] .btn-primary {
+  background: linear-gradient(135deg, #D97757 0%, #E8B86D 100%);
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(217, 119, 87, 0.3);
+}
+
+/* App.css adds a green focus ring to every input */
+[data-theme="dark"] .add-task-input:focus,
+[data-theme="dark"] .add-habit-input-beautiful:focus {
+  box-shadow: none;
+}
+
+/* Dashboard.css forces these with !important */
+[data-theme="dark"] .btn-secondary {
+  background: var(--surface-raised) !important;
+  color: var(--charcoal) !important;
+  border: 2px solid var(--light-gray) !important;
+}
+
+[data-theme="dark"] .btn-secondary:hover {
+  border-color: #D97757 !important;
+  color: var(--charcoal) !important;
+}
+
+/* ---------- Scrollbars ---------- */
+
+[data-theme="dark"] ::-webkit-scrollbar-track {
+  background: var(--cream);
+}
+
+[data-theme="dark"] ::-webkit-scrollbar-thumb {
+  background: var(--light-gray);
+}
