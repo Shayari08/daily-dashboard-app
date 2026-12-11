@@ -1043,6 +1043,20 @@ const toolDeclarations = [
     }
   },
   {
+    name: 'update_goal',
+    description: "Edit an existing recurring goal/habit matched by (partial) title — rename it, or change how often it repeats. Use this when the user's goal has changed or evolved, instead of removing and re-adding it.",
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING', description: 'Title or partial title of the goal to find' },
+        newTitle: { type: 'STRING', description: 'New title, only if renaming it' },
+        frequency: { type: 'STRING', description: 'New frequency, only if changing it: "daily" or "x_per_week"' },
+        timesPerWeek: { type: 'NUMBER', description: 'New times per week; only used when frequency is x_per_week' }
+      },
+      required: ['title']
+    }
+  },
+  {
     name: 'list_tasks',
     description: "List the user's current pending tasks.",
     parameters: { type: 'OBJECT', properties: {} }
@@ -1156,6 +1170,39 @@ async function executeTool(name, args, userId, context = {}) {
       );
       if (result.rowCount === 0) return { success: false, message: `No goal found matching "${args.title}"` };
       return { success: true, message: `Removed goal: "${result.rows[0].title}"` };
+    }
+    case 'update_goal': {
+      const allowedUpdates = {};
+      if (args.newTitle) allowedUpdates.title = args.newTitle;
+      if (args.frequency) {
+        allowedUpdates.frequency = args.frequency === 'daily' ? 'daily' : 'x_per_week';
+        allowedUpdates.times_per_week = allowedUpdates.frequency === 'daily'
+          ? 7
+          : (parseInt(args.timesPerWeek, 10) || 1);
+      }
+
+      if (Object.keys(allowedUpdates).length === 0) {
+        return { success: false, message: 'No changes specified — provide newTitle or frequency' };
+      }
+
+      const setClause = [];
+      const values = [];
+      let i = 1;
+      for (const [field, value] of Object.entries(allowedUpdates)) {
+        setClause.push(`${field} = $${i}`);
+        values.push(value);
+        i++;
+      }
+      values.push(`%${args.title}%`, userId);
+
+      const result = await pool.query(
+        `UPDATE recurring_goals SET ${setClause.join(', ')}, updated_at = CURRENT_TIMESTAMP
+         WHERE title ILIKE $${i} AND user_id = $${i + 1} AND is_active = true
+         RETURNING title`,
+        values
+      );
+      if (result.rowCount === 0) return { success: false, message: `No goal found matching "${args.title}"` };
+      return { success: true, message: `Updated goal: "${result.rows[0].title}"` };
     }
     case 'list_tasks': {
       const result = await pool.query(
@@ -1358,7 +1405,8 @@ What you know about them right now:
 How to show up:
 - Lead with warmth and humanity first — check in on how they're feeling, not just what they're doing
 - Keep responses short and natural (2-4 sentences) — like a real conversation, not a report
-- Only call a tool when they're clearly asking for that action (add/complete/delete a task, add/remove a goal, see their list, check progress, generate today's tasks) — don't call tools for general chat
+- Only call a tool when they're clearly asking for that action (add/complete/delete a task, add/remove/update a goal, see their list, check progress, generate today's tasks) — don't call tools for general chat
+- If their goal has simply changed or evolved (new target, different frequency, a rename), use update_goal to edit it in place — don't remove_goal and add_goal unless they're genuinely replacing one goal with an unrelated one
 - Never lecture, never unsolicited advice unless asked
 - Sound like a real person, not a bot`;
 
