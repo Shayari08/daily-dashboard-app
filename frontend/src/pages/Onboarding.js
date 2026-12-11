@@ -1,16 +1,15 @@
 import React, { useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { useTheme } from '../context/ThemeContext';
-import '../styles/Onboarding.css';
+import toast from 'react-hot-toast';
+import { ConfirmDialog, Loading, ThemeButton } from '../components/ui';
 
 function Onboarding() {
   const navigate = useNavigate();
-  const { theme, toggleTheme } = useTheme();
   const [currentStep, setCurrentStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [aiGenerating, setAiGenerating] = useState(false);
-  const [generationProgress, setGenerationProgress] = useState(0);
+  const [confirmSkip, setConfirmSkip] = useState(false);
   const [error, setError] = useState(null);
 
   // Form data
@@ -44,13 +43,13 @@ function Onboarding() {
   const totalSteps = 4;
 
   const focusAreaOptions = [
-    { id: 'health', label: 'Health & Fitness', icon: '🏃', color: '#10b981' },
-    { id: 'career', label: 'Career & Learning', icon: '📚', color: '#f59e0b' },
-    { id: 'productivity', label: 'Productivity', icon: '🎯', color: '#3b82f6' },
-    { id: 'relationships', label: 'Relationships', icon: '❤️', color: '#ec4899' },
-    { id: 'creativity', label: 'Creativity', icon: '🎨', color: '#8b5cf6' },
-    { id: 'finance', label: 'Finance', icon: '💰', color: '#06b6d4' },
-    { id: 'mindfulness', label: 'Mindfulness', icon: '🧘', color: '#6366f1' }
+    ['health', 'Health and fitness'],
+    ['career', 'Career and learning'],
+    ['productivity', 'Productivity'],
+    ['relationships', 'Relationships'],
+    ['creativity', 'Creativity'],
+    ['finance', 'Finance'],
+    ['mindfulness', 'Mindfulness']
   ];
 
   const handleFocusAreaToggle = (areaId) => {
@@ -63,11 +62,10 @@ function Onboarding() {
   };
 
   const handleNext = async () => {
-    if (currentStep === 3) {
-      // Generate AI preview before step 4
-      await generateAIPreview();
-    }
+    const generate = currentStep === 3;
     setCurrentStep(prev => Math.min(prev + 1, totalSteps));
+    // Show step 4 first so the wait is visible there
+    if (generate) await generateAIPreview();
   };
 
   const handleBack = () => {
@@ -75,10 +73,6 @@ function Onboarding() {
   };
 
   const handleSkip = async () => {
-    if (!window.confirm('Skip onboarding? You can reset goals from the dashboard to redo this later.')) {
-      return;
-    }
-
     setLoading(true);
     setError(null);
 
@@ -101,25 +95,9 @@ function Onboarding() {
 
   const generateAIPreview = async () => {
     setAiGenerating(true);
-    setGenerationProgress(0);
     setError(null);
 
-    // Simulate progress bar
-    const progressInterval = setInterval(() => {
-      setGenerationProgress(prev => {
-        if (prev >= 90) return prev;
-        return prev + 10;
-      });
-    }, 500);
-
     try {
-      console.log('Sending preview request with data:', {
-        goalsText: formData.goalsText.substring(0, 50) + '...',
-        focusAreas: formData.focusAreas,
-        dailyRoutine: formData.dailyRoutine,
-        preferences: formData.preferences
-      });
-
       const response = await axios.post('/api/onboarding/preview', {
         goalsText: formData.goalsText,
         focusAreas: formData.focusAreas,
@@ -127,26 +105,17 @@ function Onboarding() {
         preferences: formData.preferences
       }, { withCredentials: true });
 
-      console.log('Preview response:', response.data);
-
       if (response.data.success) {
-        setGenerationProgress(100);
         setAiPreview(response.data.preview);
-
-        console.log('✓ Tasks generated:', response.data.preview.tasks.length);
-        console.log('✓ Habits generated:', response.data.preview.habits.length);
       } else {
         setError('Failed to generate AI suggestions. Please try again.');
         console.error('Preview failed:', response.data);
       }
     } catch (error) {
       console.error('Error generating AI preview:', error);
-      console.error('Error details:', error.response?.data);
       setError('AI service unavailable. You can still complete onboarding with basic suggestions.');
     } finally {
-      clearInterval(progressInterval);
       setAiGenerating(false);
-      setGenerationProgress(100);
     }
   };
 
@@ -166,7 +135,7 @@ function Onboarding() {
 
       if (response.data.success) {
         // Show success message
-        alert(`Welcome! Created ${response.data.tasksCreated} tasks and ${response.data.habitsCreated} habits for you.`);
+        toast.success(`Welcome! Created ${response.data.tasksCreated} tasks and ${response.data.habitsCreated} habits for you.`);
         navigate('/dashboard');
       }
     } catch (error) {
@@ -183,289 +152,114 @@ function Onboarding() {
     }
   };
 
+  const update = (key, patch) => setFormData(prev => ({ ...prev, [key]: { ...prev[key], ...patch } }));
+
   const renderStep = () => {
     switch (currentStep) {
       case 1:
         return (
-          <div className="onboarding-step">
-            <div className="step-icon">👋</div>
-            <h2 className="step-title">Welcome! Let's get to know you</h2>
-            <p className="step-description">
-              Share your goals and aspirations. What do you want to achieve?
-            </p>
-
-            <div className="form-group">
-              <label className="form-label">What should we call you?</label>
-              <input
-                type="text"
-                className="form-input-onboarding"
-                placeholder="Your name"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">
-                Tell us about your goals and what you want to work on
-              </label>
-              <textarea
-                className="form-textarea-onboarding"
-                placeholder="For example: I want to get healthier by exercising more, learn web development, and spend more quality time with family. I often feel overwhelmed and want to be more organized..."
-                rows="8"
-                value={formData.goalsText}
-                onChange={(e) => setFormData({ ...formData, goalsText: e.target.value })}
-              />
-              <div className="character-count">
-                {formData.goalsText.length} characters (minimum 20)
-              </div>
-            </div>
-          </div>
+          <>
+            <h1>Let's get to know you</h1>
+            <p className="lead">Write as you would in a notebook. There's no wrong way.</p>
+            <label className="field">
+              <span>What should we call you?</span>
+              <input className="input" placeholder="Your name" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} />
+            </label>
+            <label className="field">
+              <span>What would you like to work on?</span>
+              <textarea className="input" placeholder="For example: I want to exercise more, learn Spanish, and feel less overwhelmed at work." value={formData.goalsText} onChange={(e) => setFormData({ ...formData, goalsText: e.target.value })} />
+              <span className="hint">{formData.goalsText.trim().length} characters, at least 20</span>
+            </label>
+          </>
         );
 
       case 2:
         return (
-          <div className="onboarding-step">
-            <div className="step-icon">🎯</div>
-            <h2 className="step-title">What areas do you want to focus on?</h2>
-            <p className="step-description">
-              Select all that apply. We'll personalize your experience.
-            </p>
-
-            <div className="focus-areas-grid">
-              {focusAreaOptions.map(area => (
-                <button
-                  key={area.id}
-                  className={`focus-area-card ${formData.focusAreas.includes(area.id) ? 'selected' : ''}`}
-                  onClick={() => handleFocusAreaToggle(area.id)}
-                  style={{
-                    '--area-color': area.color
-                  }}
-                >
-                  <div className="focus-area-icon">{area.icon}</div>
-                  <div className="focus-area-label">{area.label}</div>
-                  {formData.focusAreas.includes(area.id) && (
-                    <div className="focus-area-checkmark">✓</div>
-                  )}
-                </button>
+          <>
+            <h1>Where do you want your attention?</h1>
+            <p className="lead">Pick as many as you like, at least one.</p>
+            <div className="chips" style={{ marginTop: 24 }}>
+              {focusAreaOptions.map(([id, label]) => (
+                <button type="button" key={id} className="chip" aria-pressed={formData.focusAreas.includes(id)} onClick={() => handleFocusAreaToggle(id)}>{label}</button>
               ))}
             </div>
-
-            {formData.focusAreas.length === 0 && (
-              <p className="hint-text">Please select at least one focus area</p>
-            )}
-          </div>
+          </>
         );
 
       case 3:
         return (
-          <div className="onboarding-step">
-            <div className="step-icon">⏰</div>
-            <h2 className="step-title">Tell us about your daily routine</h2>
-            <p className="step-description">
-              This helps us suggest the right habits and tasks for you.
-            </p>
-
-            <div className="form-section">
-              <h3 className="section-title">Routine Preferences</h3>
-
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={formData.dailyRoutine.morningRoutine}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    dailyRoutine: { ...formData.dailyRoutine, morningRoutine: e.target.checked }
-                  })}
-                />
-                <span>I want to build a morning routine 🌅</span>
-              </label>
-
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={formData.dailyRoutine.eveningRoutine}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    dailyRoutine: { ...formData.dailyRoutine, eveningRoutine: e.target.checked }
-                  })}
-                />
-                <span>I want to build an evening routine 🌙</span>
-              </label>
-
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={formData.preferences.mindfulness}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    preferences: { ...formData.preferences, mindfulness: e.target.checked }
-                  })}
-                />
-                <span>I'm interested in mindfulness/meditation 🧘</span>
-              </label>
+          <>
+            <h1>What do your days look like?</h1>
+            <p className="lead">All of this is optional.</p>
+            <div className="field">
+              {[
+                ['dailyRoutine', 'morningRoutine', 'I want a morning routine'],
+                ['dailyRoutine', 'eveningRoutine', 'I want an evening routine'],
+                ['preferences', 'mindfulness', "I'm interested in mindfulness or meditation"]
+              ].map(([group, key, label]) => (
+                <label className="check" key={key}>
+                  <input type="checkbox" checked={formData[group][key]} onChange={(e) => update(group, { [key]: e.target.checked })} />
+                  {label}
+                </label>
+              ))}
             </div>
-
-            <div className="form-section">
-              <h3 className="section-title">Work Style</h3>
-              <div className="radio-group">
+            <div className="field">
+              <span>How do you like to work?</span>
+              <div className="seg" role="group" aria-label="Work style">
                 {['focused', 'balanced', 'flexible'].map(style => (
-                  <label key={style} className="radio-label">
-                    <input
-                      type="radio"
-                      name="workStyle"
-                      value={style}
-                      checked={formData.preferences.workStyle === style}
-                      onChange={(e) => setFormData({
-                        ...formData,
-                        preferences: { ...formData.preferences, workStyle: e.target.value }
-                      })}
-                    />
-                    <span className="radio-text">
-                      {style.charAt(0).toUpperCase() + style.slice(1)}
-                    </span>
-                  </label>
+                  <button type="button" key={style} aria-pressed={formData.preferences.workStyle === style} onClick={() => update('preferences', { workStyle: style })}>
+                    {style.charAt(0).toUpperCase() + style.slice(1)}
+                  </button>
                 ))}
               </div>
             </div>
-
-            <div className="form-section">
-              <h3 className="section-title">Specific Targets (Optional)</h3>
-
-              <div className="metric-input-group">
-                <label className="metric-label">Exercise days per week</label>
-                <input
-                  type="number"
-                  min="0"
-                  max="7"
-                  className="metric-input"
-                  value={formData.specificMetrics.targetExerciseDays}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    specificMetrics: { ...formData.specificMetrics, targetExerciseDays: parseInt(e.target.value) }
-                  })}
-                />
-              </div>
-
-              <div className="metric-input-group">
-                <label className="metric-label">Learning minutes per day</label>
-                <input
-                  type="number"
-                  min="0"
-                  max="300"
-                  step="5"
-                  className="metric-input"
-                  value={formData.specificMetrics.targetLearningMinutes}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    specificMetrics: { ...formData.specificMetrics, targetLearningMinutes: parseInt(e.target.value) }
-                  })}
-                />
-              </div>
-
-              <div className="metric-input-group">
-                <label className="metric-label">Target sleep hours</label>
-                <input
-                  type="number"
-                  min="4"
-                  max="12"
-                  step="0.5"
-                  className="metric-input"
-                  value={formData.specificMetrics.targetSleepHours}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    specificMetrics: { ...formData.specificMetrics, targetSleepHours: parseFloat(e.target.value) }
-                  })}
-                />
-              </div>
+            <div className="metrics">
+              {[
+                ['targetExerciseDays', 'Exercise days a week', 0, 7, 1],
+                ['targetLearningMinutes', 'Learning minutes a day', 0, 300, 5],
+                ['targetSleepHours', 'Hours of sleep', 4, 12, 0.5]
+              ].map(([key, label, min, max, step]) => (
+                <label className="field" key={key}>
+                  <span>{label}</span>
+                  <input className="input" type="number" min={min} max={max} step={step}
+                    value={Number.isNaN(formData.specificMetrics[key]) ? '' : formData.specificMetrics[key]}
+                    onChange={(e) => update('specificMetrics', { [key]: parseFloat(e.target.value) })} />
+                </label>
+              ))}
             </div>
-          </div>
+          </>
         );
 
       case 4:
         return (
-          <div className="onboarding-step">
-            <div className="step-icon">✨</div>
-            <h2 className="step-title">Your Personalized Plan</h2>
-            <p className="step-description">
-              {aiGenerating
-                ? 'Our AI is creating your personalized tasks and habits...'
-                : 'Review your AI-generated plan below. You can edit these later!'}
-            </p>
-
-            {aiGenerating && (
-              <div className="ai-loading">
-                <div className="loading-spinner"></div>
-                <p>Analyzing your goals and generating recommendations...</p>
-                <div className="progress-bar-container">
-                  <div
-                    className="progress-bar-fill"
-                    style={{ width: `${generationProgress}%` }}
-                  />
-                </div>
-                <p className="loading-subtext">{generationProgress}% complete</p>
-              </div>
-            )}
-
+          <>
+            <h1>{aiGenerating ? 'Putting your plan together' : "Here's a gentle start"}</h1>
+            <p className="lead">{aiGenerating ? 'Reading your goals. This can take a moment.' : 'You can change any of this later.'}</p>
+            {aiGenerating && <Loading label="Working on it" />}
             {!aiGenerating && aiPreview.analysis && (
-              <div className="ai-preview-section">
-                {/* Insight */}
-                {aiPreview.analysis.insight && (
-                  <div className="insight-card">
-                    <div className="insight-icon">💡</div>
-                    <p className="insight-text">{aiPreview.analysis.insight}</p>
-                  </div>
-                )}
-
-                {/* Tasks Preview */}
-                <div className="preview-section">
-                  <h3 className="preview-title">
-                    📋 Starter Tasks ({aiPreview.tasks.length})
-                  </h3>
-                  <div className="preview-list">
-                    {aiPreview.tasks.slice(0, 5).map((task, index) => (
-                      <div key={index} className="preview-item">
-                        <div className="preview-item-header">
-                          <span className="preview-item-title">{task.title}</span>
-                          <span className="preview-item-badge">{task.category}</span>
-                        </div>
-                        {task.description && (
-                          <p className="preview-item-description">{task.description}</p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+              <>
+                {aiPreview.analysis.insight && <div className="note">{aiPreview.analysis.insight}</div>}
+                <h2>Tasks ({aiPreview.tasks.length})</h2>
+                <div className="list">
+                  {aiPreview.tasks.slice(0, 5).map((task, i) => (
+                    <div className="item" key={i}>
+                      <div className="grow">{task.title}{task.description && <span className="detail">{task.description}</span>}</div>
+                      <span className="small mute">{task.category}</span>
+                    </div>
+                  ))}
                 </div>
-
-                {/* Habits Preview */}
-                <div className="preview-section">
-                  <h3 className="preview-title">
-                    🌱 Starter Habits ({aiPreview.habits.length})
-                  </h3>
-                  <div className="preview-list">
-                    {aiPreview.habits.map((habit, index) => (
-                      <div key={index} className="preview-item">
-                        <div className="preview-item-header">
-                          <span className="preview-item-title">{habit.name}</span>
-                          <span className="preview-item-badge">{habit.frequency}</span>
-                        </div>
-                        {habit.description && (
-                          <p className="preview-item-description">{habit.description}</p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+                <h2>Habits ({aiPreview.habits.length})</h2>
+                <div className="list">
+                  {aiPreview.habits.map((habit, i) => (
+                    <div className="item" key={i}>
+                      <div className="grow">{habit.name}{habit.description && <span className="detail">{habit.description}</span>}</div>
+                      <span className="small mute">{habit.frequency}</span>
+                    </div>
+                  ))}
                 </div>
-              </div>
+              </>
             )}
-
-            {error && (
-              <div className="error-card">
-                <span className="error-icon">⚠️</span>
-                <p>{error}</p>
-              </div>
-            )}
-          </div>
+          </>
         );
 
       default:
@@ -489,83 +283,43 @@ function Onboarding() {
   };
 
   return (
-    <div className="onboarding-container">
-      <button
-        className="btn-icon btn-theme-toggle onboarding-theme-toggle"
-        onClick={toggleTheme}
-        title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Night Mode'}
-        aria-label="Toggle light or night theme"
-      >
-        {theme === 'dark' ? '☀️' : '🌙'}
-      </button>
-
-      {/* Progress Bar */}
-      <div className="onboarding-progress">
-        <div className="progress-bar">
-          <div
-            className="progress-fill"
-            style={{ width: `${(currentStep / totalSteps) * 100}%` }}
-          />
+    <>
+      <div className="top"><ThemeButton /></div>
+      <main className="ob">
+        <div className="steps" role="img" aria-label={`Step ${currentStep} of ${totalSteps}`}>
+          {[1, 2, 3, 4].map(i => <i key={i} className={i <= currentStep ? 'f' : ''} />)}
         </div>
-        <div className="progress-text">
-          Step {currentStep} of {totalSteps}
-        </div>
-      </div>
-
-      {/* Main Content */}
-      <div className="onboarding-content">
-        {error && currentStep !== 4 && (
-          <div className="error-card" style={{ marginBottom: '1.5rem' }}>
-            <span className="error-icon">⚠️</span>
-            <p>{error}</p>
-          </div>
-        )}
         {renderStep()}
-      </div>
-
-      {/* Navigation */}
-      <div className="onboarding-footer">
-        <div className="footer-left">
-          <button
-            className="btn-secondary-onboarding"
-            onClick={handleSkip}
-            disabled={loading || aiGenerating}
-          >
-            {loading ? 'Skipping...' : 'Skip for now'}
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="foot">
+          <button type="button" className="link" onClick={() => setConfirmSkip(true)} disabled={loading || aiGenerating}>
+            {loading ? 'One moment…' : 'Skip for now'}
           </button>
+          <div className="row">
+            {currentStep > 1 && <button type="button" className="btn" onClick={handleBack} disabled={loading}>Back</button>}
+            {currentStep < totalSteps ? (
+              <button type="button" className="btn primary" onClick={handleNext} disabled={!canProceed() || aiGenerating}>
+                {currentStep === 3 ? 'Make my plan' : 'Next'}
+              </button>
+            ) : (
+              <button type="button" className="btn primary" onClick={handleComplete} disabled={loading || aiGenerating}>
+                {loading ? 'Saving…' : 'Start my day'}
+              </button>
+            )}
+          </div>
         </div>
-
-        <div className="footer-right">
-          {currentStep > 1 && (
-            <button
-              className="btn-secondary-onboarding"
-              onClick={handleBack}
-              disabled={loading}
-            >
-              ← Back
-            </button>
-          )}
-
-          {currentStep < totalSteps ? (
-            <button
-              className="btn-primary-onboarding"
-              onClick={handleNext}
-              disabled={!canProceed() || aiGenerating}
-            >
-              {currentStep === 3 ? 'Generate Plan →' : 'Next →'}
-            </button>
-          ) : (
-            <button
-              className="btn-primary-onboarding btn-complete"
-              onClick={handleComplete}
-              disabled={loading || aiGenerating}
-            >
-              {loading ? 'Saving...' : 'Complete & Start! ✨'}
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
+      </main>
+      {confirmSkip && (
+        <ConfirmDialog
+          title="Skip setup?"
+          body="You can start with a blank page. To do setup again later, reset your goals from Insights."
+          confirmLabel="Skip setup"
+          danger={false}
+          onConfirm={handleSkip}
+          onClose={() => setConfirmSkip(false)}
+        />
+      )}
+    </>
   );
 }
 

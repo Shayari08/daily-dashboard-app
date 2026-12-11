@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import axios from 'axios';
+import { FullPage, Loading } from './ui';
 
 /**
  * Protects routes requiring authentication.
@@ -27,28 +28,18 @@ function PrivateRoute({ children }) {
   }, []);
 
   if (status === 'loading') {
-    return (
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        minHeight: '100vh', flexDirection: 'column', gap: '1rem'
-      }}>
-        <div className="loading" style={{ width: '40px', height: '40px' }}></div>
-        <p style={{ color: 'var(--color-text-secondary)' }}>Loading...</p>
-      </div>
-    );
+    return <FullPage><Loading label="Opening your day" /></FullPage>;
   }
 
   if (status === 'anonymous') return <Navigate to="/login" replace />;
 
   if (status === 'error') {
     return (
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        minHeight: '100vh', flexDirection: 'column', gap: '1rem', textAlign: 'center', padding: '1rem'
-      }}>
-        <p>The server is waking up or unreachable. This can take up to a minute on the free tier.</p>
-        <button onClick={checkAuth}>Try again</button>
-      </div>
+      <FullPage>
+        <h1>Your day didn't load</h1>
+        <p className="lead">The server may be waking up. This can take up to a minute on the free tier.</p>
+        <p style={{ marginTop: 24 }}><button type="button" className="btn primary" onClick={checkAuth}>Try again</button></p>
+      </FullPage>
     );
   }
 
