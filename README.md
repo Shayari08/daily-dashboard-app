@@ -469,7 +469,6 @@ MIT License - Free for personal and commercial use
 
 ## 🙏 Acknowledgments
 
-- **Anthropic** - Claude for architecture guidance
 - **Meta** - LLaMA 3 model
 - **Ollama** - Local LLM runtime
 - **Open Source Community** - All the amazing libraries
