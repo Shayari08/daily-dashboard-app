@@ -24,7 +24,7 @@ router.get('/date/:date', isAuthenticated, async (req, res) => {
 
     // Get habits completed on this date
     const habitsResult = await pool.query(
-      `SELECT rg.id, rg.title as name, gcl.completed, gcl.notes
+      `SELECT rg.id, rg.title as name, gcl.completed
        FROM recurring_goals rg
        JOIN goal_completion_logs gcl ON rg.id = gcl.goal_id
        WHERE rg.user_id = $1
@@ -211,22 +211,22 @@ function generateDailyPraise(tasksCompleted, habitsCompleted) {
   const totalCompleted = tasksCompleted + habitsCompleted;
 
   if (totalCompleted === 0) {
-    return "Tomorrow is a new day! Sometimes rest is just as important as productivity. 🌙";
+    return "Tomorrow is a new day! Sometimes rest is just as important as productivity.";
   }
 
   if (totalCompleted <= 2) {
-    return `You made progress today with ${totalCompleted} item${totalCompleted > 1 ? 's' : ''} completed! Every step forward counts. ✨`;
+    return `You made progress today with ${totalCompleted} item${totalCompleted > 1 ? 's' : ''} completed! Every step forward counts.`;
   }
 
   if (totalCompleted <= 5) {
-    return `Great day! You completed ${totalCompleted} items. You're building momentum! 🚀`;
+    return `Great day! You completed ${totalCompleted} items. You're building momentum!`;
   }
 
   if (totalCompleted <= 10) {
-    return `Impressive! ${totalCompleted} items completed. You're on fire! 🔥`;
+    return `Impressive! ${totalCompleted} items completed. You're on fire!`;
   }
 
-  return `Wow! ${totalCompleted} items completed today! You're absolutely crushing it! Take a moment to celebrate this achievement! 🎉`;
+  return `Wow! ${totalCompleted} items completed today! You're absolutely crushing it! Take a moment to celebrate this achievement!`;
 }
 
 module.exports = router;
